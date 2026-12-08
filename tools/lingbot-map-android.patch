@@ -1,0 +1,88 @@
+diff --git a/lingbot_map/layers/vision_transformer.py b/lingbot_map/layers/vision_transformer.py
+index b6d0373..c6c15cf 100644
+--- a/lingbot_map/layers/vision_transformer.py
++++ b/lingbot_map/layers/vision_transformer.py
+@@ -123,7 +123,7 @@ class DinoVisionTransformer(nn.Module):
+         if drop_path_uniform is True:
+             dpr = [drop_path_rate] * depth
+         else:
+-            dpr = [x.item() for x in torch.linspace(0, drop_path_rate, depth)]  # stochastic depth decay rule
++            dpr = torch.linspace(0, drop_path_rate, depth, device="cpu").tolist()
+ 
+         if ffn_layer == "mlp":
+             logger.info("using MLP layer as FFN")
+diff --git a/lingbot_map/models/gct_base.py b/lingbot_map/models/gct_base.py
+index d229687..8735dae 100644
+--- a/lingbot_map/models/gct_base.py
++++ b/lingbot_map/models/gct_base.py
+@@ -13,7 +13,14 @@ import torch
+ import torch.nn as nn
+ from abc import ABC, abstractmethod
+ from typing import Optional, Dict, Any, List, Union
+-from huggingface_hub import PyTorchModelHubMixin
++try:
++    from huggingface_hub import PyTorchModelHubMixin
++except ModuleNotFoundError as error:
++    if error.name != "huggingface_hub":
++        raise
++
++    class PyTorchModelHubMixin:
++        """Local checkpoint loading does not require the Hub client."""
+ 
+ from lingbot_map.heads.dpt_head import DPTHead
+ from lingbot_map.utils.pose_enc import pose_encoding_to_extri_intri
+@@ -63,6 +70,7 @@ class GCTBase(nn.Module, PyTorchModelHubMixin, ABC):
+         use_gradient_checkpoint: bool = True,
+     ):
+         super().__init__()
++        self.camera_executor = None
+ 
+         # Store configuration
+         self.img_size = img_size
+@@ -181,6 +189,10 @@ class GCTBase(nn.Module, PyTorchModelHubMixin, ABC):
+             "pose_enc_list": pose_enc_list,
+         }
+ 
++    @torch.inference_mode()
++    def _predict_camera_inference(self, *args, **kwargs):
++        return self._predict_camera(*args, **kwargs)
++
+     def _predict_depth(
+         self,
+         aggregated_tokens_list: list,
+@@ -322,22 +334,27 @@ class GCTBase(nn.Module, PyTorchModelHubMixin, ABC):
+             num_frame_per_block=num_frame_per_block,
+         )
+ 
+-        predictions = {}
+-
+-        predictions.update(self._predict_camera(
+-            aggregated_tokens_list,
++        camera_options = dict(
+             mask=ordered_video,
+             causal_inference=causal_inference,
+             num_frame_for_scale=num_frame_for_scale,
+             sliding_window_size=sliding_window_size,
+             num_frame_per_block=num_frame_per_block,
+             gather_outputs=gather_outputs,
+-        ))
+-
+-        predictions.update(self._predict_depth(
++        )
++        if self.camera_executor is None:
++            predictions = self._predict_camera(aggregated_tokens_list, **camera_options)
++        else:
++            camera_result = self.camera_executor.submit(
++                self._predict_camera_inference, aggregated_tokens_list, **camera_options
++            )
++        depth_predictions = self._predict_depth(
+             aggregated_tokens_list, images, patch_start_idx,
+             gather_outputs=gather_outputs,
+-        ))
++        )
++        if self.camera_executor is not None:
++            predictions = camera_result.result()
++        predictions.update(depth_predictions)
+ 
+         predictions.update(self._predict_points(
+             aggregated_tokens_list, images, patch_start_idx,

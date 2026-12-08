@@ -1,0 +1,31 @@
+# Local builds, development environments, emulators, and signing keys
+/.tooling/
+__pycache__/
+.ipynb_checkpoints/
+*.apk
+*.idsig
+*.aab
+*.keystore
+*.jks
+
+# Checkpoints, exported models, and generated archives
+*.pt
+*.pth
+*.pte
+*.safetensors
+*.f32
+*.partial
+/lingbot-map-*.zip
+/vulkan/runtime-arm64/
+
+# Separate upstream checkout and local test artifacts
+/upstream/
+/.upstream-*/
+/benchmarks/
+/frames/
+/sample.mp4
+
+# Local configuration and credentials
+.env
+.env.*
+**/kaggle.json
